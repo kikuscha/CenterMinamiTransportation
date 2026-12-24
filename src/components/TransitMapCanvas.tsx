@@ -1,6 +1,10 @@
 import React, { useEffect, useRef } from 'react';
 import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
+
+// Ensure Vite bundles and resolves the MapLibre v6 Web Worker in production builds (GitHub Pages)
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 import type {
   ActiveVehicle,
   FilterState,
