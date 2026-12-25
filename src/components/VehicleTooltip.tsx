@@ -8,7 +8,7 @@ import type {
   ViewMode,
 } from '../types/transit';
 import { VIEW_THEMES } from '../themes/viewThemes';
-import { formatTimeHHMM } from '../engine/scheduleEngine';
+import { formatTimeHHMM, haversineMeters } from '../engine/scheduleEngine';
 
 interface VehicleTooltipProps {
   viewMode: ViewMode;
@@ -94,6 +94,36 @@ export const VehicleTooltip: React.FC<VehicleTooltipProps> = ({
   const stop = network.stops[selected.stopId];
   if (!stop) return null;
 
+  // Group co-located sibling poles (e.g., platforms 1/2/3 at Center Kita bus rotary
+  // or opposite-direction bus poles sharing the same stop name within 120m) so clicking
+  // a bus station shows departures in ALL directions, not just one platform pole.
+  const isSubwayClicked =
+    !stop.isHub &&
+    (stop.categories.includes('subway-blue') ||
+      stop.categories.includes('subway-green')) &&
+    !stop.categories.includes('bus-yokohama') &&
+    !stop.categories.includes('bus-tokyu');
+
+  const siblingStops = Object.values(network.stops).filter((other) => {
+    if (other.id === stop.id) return true;
+    if (stop.isHub) return false;
+    const otherIsPureSubway =
+      (other.categories.includes('subway-blue') ||
+        other.categories.includes('subway-green')) &&
+      !other.categories.includes('bus-yokohama') &&
+      !other.categories.includes('bus-tokyu');
+    if (isSubwayClicked !== otherIsPureSubway) return false;
+    return (
+      other.nameJa === stop.nameJa &&
+      haversineMeters(stop.coord, other.coord) <= 140
+    );
+  });
+
+  const siblingIdSet = new Set(siblingStops.map((s) => s.id));
+  const combinedRouteIds = Array.from(
+    new Set(siblingStops.flatMap((s) => s.routeIds))
+  );
+
   const upcoming: {
     routeCode: string;
     category: ActiveVehicle['category'];
@@ -104,8 +134,14 @@ export const VehicleTooltip: React.FC<VehicleTooltipProps> = ({
   for (const trip of dayTrips) {
     const route = network.routes[trip.routeId];
     if (!route) continue;
-    for (const [stopId, , depSec] of trip.stops) {
-      if (stopId === stop.id && depSec >= timeSec && depSec <= timeSec + 3600) {
+    // Skip the final stop of a trip (arrival/terminus, not a departure)
+    for (let idx = 0; idx < trip.stops.length - 1; idx++) {
+      const [stopId, , depSec] = trip.stops[idx];
+      if (
+        siblingIdSet.has(stopId) &&
+        depSec >= timeSec &&
+        depSec <= timeSec + 3600
+      ) {
         upcoming.push({
           routeCode: route.code,
           category: route.category,
@@ -117,7 +153,7 @@ export const VehicleTooltip: React.FC<VehicleTooltipProps> = ({
     }
   }
   upcoming.sort((a, b) => a.depSec - b.depSec);
-  const nextFive = upcoming.slice(0, 5);
+  const nextDepartures = upcoming.slice(0, 7);
 
   return (
     <div className={`inspect-card inspect-card--${viewMode}`}>
@@ -125,7 +161,11 @@ export const VehicleTooltip: React.FC<VehicleTooltipProps> = ({
         <div className="inspect-badge-row">
           <MapPin size={14} />
           <span className="inspect-operator">
-            {stop.code ? `Station ${stop.code}` : 'Bus Stop'}
+            {stop.code
+              ? `Station ${stop.code}`
+              : siblingStops.length > 1
+              ? `Bus Stop · All Directions (${siblingStops.length} platforms)`
+              : 'Bus Stop'}
           </span>
         </div>
         <button
@@ -143,7 +183,7 @@ export const VehicleTooltip: React.FC<VehicleTooltipProps> = ({
       </div>
 
       <div className="inspect-routes-chips">
-        {stop.routeIds.map((rid) => {
+        {combinedRouteIds.map((rid) => {
           const r = network.routes[rid];
           if (!r) return null;
           return (
@@ -163,10 +203,10 @@ export const VehicleTooltip: React.FC<VehicleTooltipProps> = ({
 
       <div className="inspect-departures">
         <div className="inspect-label">Next Scheduled Departures</div>
-        {nextFive.length === 0 ? (
+        {nextDepartures.length === 0 ? (
           <div className="inspect-empty">No departures within next 60 min</div>
         ) : (
-          nextFive.map((item, idx) => (
+          nextDepartures.map((item, idx) => (
             <div key={idx} className="inspect-dep-row">
               <span
                 className="inspect-dep-badge"
